@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +13,7 @@ const BROWSER_SPECS = [
   {
     id: "brave",
     name: "Brave Browser",
+    bins: ["brave-browser", "brave-browser-stable", "brave"],
     paths: {
       linux: [
         "/usr/bin/brave-browser",
@@ -37,6 +38,7 @@ const BROWSER_SPECS = [
   {
     id: "chrome",
     name: "Google Chrome",
+    bins: ["google-chrome", "google-chrome-stable", "chrome"],
     paths: {
       linux: [
         "/usr/bin/google-chrome",
@@ -59,6 +61,7 @@ const BROWSER_SPECS = [
   {
     id: "chromium",
     name: "Chromium",
+    bins: ["chromium", "chromium-browser"],
     paths: {
       linux: [
         "/usr/bin/chromium",
@@ -80,6 +83,7 @@ const BROWSER_SPECS = [
   {
     id: "edge",
     name: "Microsoft Edge",
+    bins: ["microsoft-edge", "microsoft-edge-stable", "msedge"],
     paths: {
       linux: ["/usr/bin/microsoft-edge", "/usr/bin/microsoft-edge-stable"],
       darwin: ["/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"],
@@ -97,6 +101,7 @@ const BROWSER_SPECS = [
   {
     id: "vivaldi",
     name: "Vivaldi",
+    bins: ["vivaldi", "vivaldi-stable"],
     paths: {
       linux: ["/usr/bin/vivaldi", "/usr/bin/vivaldi-stable"],
       darwin: ["/Applications/Vivaldi.app/Contents/MacOS/Vivaldi"],
@@ -112,11 +117,64 @@ const BROWSER_SPECS = [
   },
 ];
 
+function isExecutable(filePath) {
+  if (!filePath || !existsSync(filePath)) return false;
+  if (process.platform === "win32") return true;
+  try {
+    accessSync(filePath, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function findInPath(names) {
+  const pathEnv = process.env.PATH || "";
+  const dirs = pathEnv.split(path.delimiter).filter(Boolean);
+  const exts =
+    process.platform === "win32"
+      ? (process.env.PATHEXT || ".EXE;.CMD;.BAT").split(";").filter(Boolean)
+      : [""];
+
+  for (const dir of dirs) {
+    for (const name of names) {
+      for (const ext of exts) {
+        const candidate = path.join(dir, name.endsWith(ext) ? name : name + ext);
+        if (isExecutable(candidate)) return candidate;
+      }
+    }
+  }
+  return null;
+}
+
+function normalizeCdpUrl(raw) {
+  const trimmed = String(raw || "").trim().replace(/\/+$/, "");
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid CDP URL: "${raw}"`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`CDP URL must use http:// or https:// (got "${raw}")`);
+  }
+  return trimmed;
+}
+
+function parsePort(raw) {
+  if (raw === null || raw === undefined || raw === "") return DEFAULT_PORT;
+  const num = Number(raw);
+  if (!Number.isInteger(num) || num < 1 || num > 65535) {
+    throw new Error(`Invalid port "${raw}". Expected an integer between 1 and 65535.`);
+  }
+  return num;
+}
+
 /**
  * Resolve the chrome-devtools-mcp binary from local dependencies,
  * falling back to npx if not installed locally.
  */
-function resolveMcpCommand(extraArgs) {
+function resolveLocalMcpBin() {
   const require = createRequire(import.meta.url);
   try {
     const pkgPath = require.resolve("chrome-devtools-mcp/package.json");
@@ -130,28 +188,39 @@ function resolveMcpCommand(extraArgs) {
     if (binRel) {
       const binAbs = path.resolve(pkgDir, binRel);
       if (existsSync(binAbs)) {
-        return { cmd: process.execPath, args: [binAbs, ...extraArgs] };
+        return { bin: binAbs, version: pkg.version || "unknown" };
       }
     }
   } catch {
-    // Fall back to npx below.
+    // Not installed locally.
+  }
+  return null;
+}
+
+function resolveMcpCommand(extraArgs) {
+  const local = resolveLocalMcpBin();
+  if (local) {
+    return { cmd: process.execPath, args: [local.bin, ...extraArgs], shell: false };
   }
 
   const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
   return {
     cmd: npxCmd,
     args: ["-y", "chrome-devtools-mcp@latest", ...extraArgs],
+    shell: process.platform === "win32",
   };
 }
 
 /**
- * Detect installed Chromium-based browsers on the current OS.
+ * Detect installed Chromium-based browsers on the current OS,
+ * checking standard install paths first and falling back to PATH.
  */
 function detectBrowsers() {
   const found = [];
   for (const spec of BROWSER_SPECS) {
     const candidates = spec.paths[process.platform] || [];
-    const binary = candidates.find((p) => p && existsSync(p));
+    const binary =
+      candidates.find((p) => isExecutable(p)) || findInPath(spec.bins || []);
     if (binary) {
       found.push({ id: spec.id, name: spec.name, binary, spec });
     }
@@ -159,10 +228,20 @@ function detectBrowsers() {
   return found;
 }
 
-/**
- * Resolve the default user data directory for a detected browser.
- */
-function defaultUserDataDir(spec) {
+function defaultUserDataDir(spec, headless = false) {
+  if (headless) {
+    if (process.platform === "darwin") {
+      return path.join(os.homedir(), "Library/Application Support/chromium-mcp-profile");
+    }
+    if (process.platform === "win32") {
+      return path.join(
+        process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData/Local"),
+        "chromium-mcp-profile"
+      );
+    }
+    return path.join(os.homedir(), ".config/chromium-mcp-profile");
+  }
+
   const rel = spec.profileDir[process.platform] || spec.profileDir.linux;
   if (process.platform === "win32") {
     return path.join(
@@ -182,15 +261,41 @@ function getFlagValue(args, name) {
   return null;
 }
 
-async function fetchJson(url) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
+function stripFlag(args, name) {
+  const prefix = `${name}=`;
+  const result = [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i].startsWith(prefix)) continue;
+    if (args[i] === name) {
+      i += 1;
+      continue;
+    }
+    result.push(args[i]);
+  }
+  return result;
+}
+
+async function fetchJson(url, timeoutMs = 3000) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} from ${url}`);
   }
   return res.json();
 }
 
-async function runStatus(cdpUrl, asJson = false) {
+async function waitForCdp(cdpUrl, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      return await fetchJson(`${cdpUrl}/json/version`, 1000);
+    } catch {
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+  return null;
+}
+
+async function runStatus(cdpUrl, { asJson = false, showAll = false } = {}) {
   try {
     const version = await fetchJson(`${cdpUrl}/json/version`);
     const targets = await fetchJson(`${cdpUrl}/json/list`);
@@ -216,14 +321,15 @@ async function runStatus(cdpUrl, asJson = false) {
       return;
     }
 
+    const limit = showAll ? pages.length : 15;
     console.log(`CDP endpoint: ${cdpUrl}`);
     console.log(`Browser:      ${version.Browser || "unknown"}`);
     console.log(`Open tabs:    ${pages.length}`);
-    for (const [idx, page] of pages.slice(0, 15).entries()) {
+    for (const [idx, page] of pages.slice(0, limit).entries()) {
       console.log(`  ${idx + 1}. ${page.title || "(untitled)"} - ${page.url}`);
     }
-    if (pages.length > 15) {
-      console.log(`  ... and ${pages.length - 15} more`);
+    if (pages.length > limit) {
+      console.log(`  ... and ${pages.length - limit} more (use --all to list all)`);
     }
   } catch (err) {
     console.error(`Browser CDP is not reachable at ${cdpUrl} (${err.message}).`);
@@ -235,6 +341,8 @@ async function runStatus(cdpUrl, asJson = false) {
 async function runDoctor(cdpUrl) {
   const nodeMajor = Number(process.versions.node.split(".")[0]);
   const browsers = detectBrowsers();
+  const localMcp = resolveLocalMcpBin();
+  const npxPath = findInPath(["npx"]);
   let cdpOk = false;
   let browserName = null;
 
@@ -246,31 +354,48 @@ async function runDoctor(cdpUrl) {
     cdpOk = false;
   }
 
+  const mcpStatus = localMcp
+    ? `local (${localMcp.version})`
+    : npxPath
+      ? `npx (${npxPath})`
+      : "missing (install deps or ensure npx is on PATH)";
+
   console.log(`Node.js:            ${process.version} (${nodeMajor >= 20 ? "ok" : "requires >=20"})`);
+  console.log(`MCP runtime:        ${mcpStatus}`);
   console.log(
     `Detected browsers:  ${
       browsers.length
         ? browsers.map((b) => `${b.id} (${b.binary})`).join(", ")
-        : "none found in standard paths"
+        : "none found in standard paths or PATH"
     }`
   );
   console.log(`CDP (${cdpUrl}): ${cdpOk ? `reachable (${browserName})` : "not reachable"}`);
 
-  if (nodeMajor < 20 || !cdpOk) {
+  if (nodeMajor < 20 || (!localMcp && !npxPath) || !cdpOk) {
     process.exit(1);
   }
 }
 
-function runLaunch(args) {
+async function runLaunch(args) {
   const requested = getFlagValue(args, "--browser")?.toLowerCase();
-  const port = Number(getFlagValue(args, "--port")) || DEFAULT_PORT;
+  const port = parsePort(getFlagValue(args, "--port"));
+  const headless = args.includes("--headless");
+  const cdpUrl = `http://127.0.0.1:${port}`;
   const browsers = detectBrowsers();
+
+  try {
+    const existing = await fetchJson(`${cdpUrl}/json/version`, 1000);
+    console.log(`CDP is already reachable at ${cdpUrl} (${existing.Browser || "unknown"}).`);
+    return;
+  } catch {
+    // Port not active yet, proceed to launch.
+  }
 
   let selected = null;
   if (requested) {
     selected = browsers.find((b) => b.id === requested) || null;
     if (!selected) {
-      console.error(`Requested browser "${requested}" was not found in standard paths.`);
+      console.error(`Requested browser "${requested}" was not found in standard paths or PATH.`);
       if (browsers.length) {
         console.error(`Detected: ${browsers.map((b) => b.id).join(", ")}`);
       }
@@ -286,11 +411,12 @@ function runLaunch(args) {
     process.exit(1);
   }
 
-  const userDataDir = getFlagValue(args, "--user-data-dir") || defaultUserDataDir(selected.spec);
+  const userDataDir =
+    getFlagValue(args, "--user-data-dir") || defaultUserDataDir(selected.spec, headless);
   const launchArgs = [
     `--remote-debugging-port=${port}`,
     `--user-data-dir=${userDataDir}`,
-    "--restore-last-session",
+    headless ? "--headless=new" : "--restore-last-session",
   ];
 
   const child = spawn(selected.binary, launchArgs, {
@@ -299,37 +425,63 @@ function runLaunch(args) {
   });
   child.unref();
 
-  console.log(`Started ${selected.name} (${selected.binary})`);
-  console.log(`CDP port: ${port}`);
+  console.log(`Launching ${selected.name}${headless ? " (headless)" : ""} (${selected.binary})`);
   console.log(`Profile:  ${userDataDir}`);
+
+  const ready = await waitForCdp(cdpUrl, 5000);
+  if (ready) {
+    console.log(`CDP ready at ${cdpUrl} (${ready.Browser || "unknown"}).`);
+    return;
+  }
+
+  console.error(
+    `Warning: CDP did not respond at ${cdpUrl} within 5s. ` +
+      `If ${selected.name} is already open without --remote-debugging-port=${port}, ` +
+      `close existing windows first or use --headless for an isolated session.`
+  );
+  process.exit(1);
 }
 
 function printHelp() {
   console.log(`chromium-mcp - Connect MCP clients to any active Chromium-based browser session
 
 Usage:
-  chromium-mcp [options]          Start the MCP stdio server (default)
-  chromium-mcp status [--json]    Check CDP connection and list open tabs
-  chromium-mcp doctor             Verify Node.js, installed browsers, and CDP health
-  chromium-mcp launch [options]   Launch a Chromium browser with remote debugging enabled
+  chromium-mcp [options]            Start the MCP stdio server (default)
+  chromium-mcp status [--json|--all] Check CDP connection and list open tabs
+  chromium-mcp doctor               Verify Node.js, MCP runtime, browsers, and CDP
+  chromium-mcp launch [options]     Launch a Chromium browser with remote debugging
 
 Options:
-  --browser-url=<url>             CDP endpoint (default: ${DEFAULT_CDP_URL})
-  --browser=<name>                Target browser for "launch": brave, chrome, chromium, edge, vivaldi
-  --port=<port>                   CDP port for "launch" (default: ${DEFAULT_PORT})
-  --user-data-dir=<path>          Browser profile directory for "launch"
-  -h, --help                      Show this help message`);
+  --browser-url=<url>               CDP endpoint (default: ${DEFAULT_CDP_URL})
+  --browser=<name>                  Target for "launch": brave, chrome, chromium, edge, vivaldi
+  --port=<port>                     CDP port (1-65535, default: ${DEFAULT_PORT})
+  --headless                        Launch isolated headless browser (no focus stealing)
+  --user-data-dir=<path>            Browser profile directory for "launch"
+  --json                            Output JSON for "status"
+  --all                             Show all open tabs for "status"
+  -h, --help                        Show this help message`);
 }
 
 function startServer(args) {
-  const hasBrowserUrl = args.some(
-    (a) => a === "--browser-url" || a.startsWith("--browser-url=")
-  );
-  const cdpUrl = process.env.CHROMIUM_CDP_URL || DEFAULT_CDP_URL;
-  const mcpArgs = hasBrowserUrl ? args : [`--browser-url=${cdpUrl}`, ...args];
+  const rawBrowserUrl = getFlagValue(args, "--browser-url");
+  const rawPort = getFlagValue(args, "--port");
+  let cdpUrl;
+  let forwarded = args;
 
-  const { cmd, args: spawnArgs } = resolveMcpCommand(mcpArgs);
-  const child = spawn(cmd, spawnArgs, { stdio: "inherit" });
+  if (rawBrowserUrl !== null) {
+    cdpUrl = normalizeCdpUrl(rawBrowserUrl);
+    forwarded = [`--browser-url=${cdpUrl}`, ...stripFlag(args, "--browser-url")];
+  } else if (rawPort !== null) {
+    const port = parsePort(rawPort);
+    cdpUrl = `http://127.0.0.1:${port}`;
+    forwarded = [`--browser-url=${cdpUrl}`, ...stripFlag(args, "--port")];
+  } else {
+    cdpUrl = normalizeCdpUrl(process.env.CHROMIUM_CDP_URL || DEFAULT_CDP_URL);
+    forwarded = [`--browser-url=${cdpUrl}`, ...args];
+  }
+
+  const { cmd, args: spawnArgs, shell } = resolveMcpCommand(forwarded);
+  const child = spawn(cmd, spawnArgs, { stdio: "inherit", shell });
 
   child.on("exit", (code, signal) => {
     if (signal) {
@@ -346,26 +498,36 @@ function startServer(args) {
   }
 }
 
-const args = process.argv.slice(2);
-const command = args[0];
+try {
+  const args = process.argv.slice(2);
+  const command = args[0];
 
-if (command === "-h" || command === "--help") {
-  printHelp();
-} else if (command === "status") {
-  const rest = args.slice(1);
-  const cdpUrl =
-    getFlagValue(rest, "--browser-url") ||
-    process.env.CHROMIUM_CDP_URL ||
-    DEFAULT_CDP_URL;
-  await runStatus(cdpUrl, rest.includes("--json"));
-} else if (command === "doctor") {
-  const cdpUrl =
-    getFlagValue(args.slice(1), "--browser-url") ||
-    process.env.CHROMIUM_CDP_URL ||
-    DEFAULT_CDP_URL;
-  await runDoctor(cdpUrl);
-} else if (command === "launch") {
-  runLaunch(args.slice(1));
-} else {
-  startServer(args);
+  if (command === "-h" || command === "--help") {
+    printHelp();
+  } else if (command === "status") {
+    const rest = args.slice(1);
+    const cdpUrl = normalizeCdpUrl(
+      getFlagValue(rest, "--browser-url") ||
+        process.env.CHROMIUM_CDP_URL ||
+        DEFAULT_CDP_URL
+    );
+    await runStatus(cdpUrl, {
+      asJson: rest.includes("--json"),
+      showAll: rest.includes("--all"),
+    });
+  } else if (command === "doctor") {
+    const cdpUrl = normalizeCdpUrl(
+      getFlagValue(args.slice(1), "--browser-url") ||
+        process.env.CHROMIUM_CDP_URL ||
+        DEFAULT_CDP_URL
+    );
+    await runDoctor(cdpUrl);
+  } else if (command === "launch") {
+    await runLaunch(args.slice(1));
+  } else {
+    startServer(args);
+  }
+} catch (err) {
+  console.error(`Error: ${err.message}`);
+  process.exit(1);
 }
