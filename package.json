@@ -1,0 +1,34 @@
+{
+  "name": "chromium-mcp",
+  "version": "1.0.0",
+  "description": "MCP server wrapper and CLI for connecting AI agents to any active Chromium-based browser session via Chrome DevTools Protocol.",
+  "type": "module",
+  "bin": {
+    "chromium-mcp": "./bin/chromium-mcp.mjs"
+  },
+  "scripts": {
+    "start": "node ./bin/chromium-mcp.mjs",
+    "status": "node ./bin/chromium-mcp.mjs status",
+    "doctor": "node ./bin/chromium-mcp.mjs doctor",
+    "launch": "node ./bin/chromium-mcp.mjs launch"
+  },
+  "keywords": [
+    "mcp",
+    "chromium",
+    "chrome",
+    "brave",
+    "edge",
+    "vivaldi",
+    "chrome-devtools-mcp",
+    "cdp",
+    "browser-automation"
+  ],
+  "author": "sujith-himself",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "chrome-devtools-mcp": "latest"
+  }
+}
