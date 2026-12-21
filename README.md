@@ -1,5 +1,9 @@
 # chromiumMCP
 
+[![CI](https://github.com/sujith-himself/chromiumMCP/actions/workflows/ci.yml/badge.svg)](https://github.com/sujith-himself/chromiumMCP/actions/workflows/ci.yml)
+[![Node](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](package.json)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Zero-dependency, low-token native CDP MCP server and CLI for connecting AI agents to any active Chromium-based browser session (**Brave**, **Google Chrome**, **Chromium**, **Microsoft Edge**, **Vivaldi**).
 
 Keeps your existing tabs, cookies, and logged-in sessions intact, runs in the background without stealing focus, and cuts tool-schema overhead by **~95%** compared to `chrome-devtools-mcp`.

@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest an improvement or new option
+labels: [enhancement]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What would you like added?
+      placeholder: "Describe the feature and why it helps"
+    validations:
+      required: true
+  - type: textarea
+    id: budget
+    attributes:
+      label: Token / dependency impact
+      placeholder: "Does it keep zero required deps and tool schemas under 1800 bytes?"
