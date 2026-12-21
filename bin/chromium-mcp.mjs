@@ -5,6 +5,7 @@ import { accessSync, constants, existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { startStdioServer } from "../src/mcp-server.mjs";
 
 const DEFAULT_PORT = 9222;
 const DEFAULT_CDP_URL = `http://127.0.0.1:${DEFAULT_PORT}`;
@@ -355,12 +356,13 @@ async function runDoctor(cdpUrl) {
   }
 
   const mcpStatus = localMcp
-    ? `local (${localMcp.version})`
+    ? `native CDP + chrome-devtools-mcp (${localMcp.version}) for --full`
     : npxPath
-      ? `npx (${npxPath})`
-      : "missing (install deps or ensure npx is on PATH)";
+      ? `native CDP + npx (${npxPath}) for --full`
+      : "native CDP (zero-dep); npx missing for --full";
 
-  console.log(`Node.js:            ${process.version} (${nodeMajor >= 20 ? "ok" : "requires >=20"})`);
+  console.log(`Node.js:            ${process.version} (${nodeMajor >= 22 ? "ok" : "requires >=22"})`);
+  console.log(`Native WebSocket:   ${typeof WebSocket !== "undefined" ? "ok" : "missing"}`);
   console.log(`MCP runtime:        ${mcpStatus}`);
   console.log(
     `Detected browsers:  ${
@@ -371,7 +373,7 @@ async function runDoctor(cdpUrl) {
   );
   console.log(`CDP (${cdpUrl}): ${cdpOk ? `reachable (${browserName})` : "not reachable"}`);
 
-  if (nodeMajor < 20 || (!localMcp && !npxPath) || !cdpOk) {
+  if (nodeMajor < 22 || typeof WebSocket === "undefined" || !cdpOk) {
     process.exit(1);
   }
 }
@@ -446,15 +448,18 @@ function printHelp() {
   console.log(`chromium-mcp - Connect MCP clients to any active Chromium-based browser session
 
 Usage:
-  chromium-mcp [options]            Start the MCP stdio server (default)
+  chromium-mcp [options]            Start native low-token MCP server (default)
+  chromium-mcp --full [options]     Proxy full chrome-devtools-mcp (30+ tools)
   chromium-mcp status [--json|--all] Check CDP connection and list open tabs
-  chromium-mcp doctor               Verify Node.js, MCP runtime, browsers, and CDP
+  chromium-mcp doctor               Verify Node.js, WebSocket, browsers, and CDP
   chromium-mcp launch [options]     Launch a Chromium browser with remote debugging
 
 Options:
   --browser-url=<url>               CDP endpoint (default: ${DEFAULT_CDP_URL})
   --browser=<name>                  Target for "launch": brave, chrome, chromium, edge, vivaldi
   --port=<port>                     CDP port (1-65535, default: ${DEFAULT_PORT})
+  --max-chars=<n>                   Default output char cap in native mode (default: 4000)
+  --full                            Use chrome-devtools-mcp instead of native server
   --headless                        Launch isolated headless browser (no focus stealing)
   --user-data-dir=<path>            Browser profile directory for "launch"
   --json                            Output JSON for "status"
@@ -463,21 +468,33 @@ Options:
 }
 
 function startServer(args) {
-  const rawBrowserUrl = getFlagValue(args, "--browser-url");
-  const rawPort = getFlagValue(args, "--port");
+  const fullMode = args.includes("--full");
+  const cleanArgs = args.filter((a) => a !== "--full");
+  const rawMaxChars = getFlagValue(cleanArgs, "--max-chars");
+  const rawBrowserUrl = getFlagValue(cleanArgs, "--browser-url");
+  const rawPort = getFlagValue(cleanArgs, "--port");
   let cdpUrl;
-  let forwarded = args;
+  let forwarded = stripFlag(cleanArgs, "--max-chars");
 
   if (rawBrowserUrl !== null) {
     cdpUrl = normalizeCdpUrl(rawBrowserUrl);
-    forwarded = [`--browser-url=${cdpUrl}`, ...stripFlag(args, "--browser-url")];
+    forwarded = [`--browser-url=${cdpUrl}`, ...stripFlag(forwarded, "--browser-url")];
   } else if (rawPort !== null) {
     const port = parsePort(rawPort);
     cdpUrl = `http://127.0.0.1:${port}`;
-    forwarded = [`--browser-url=${cdpUrl}`, ...stripFlag(args, "--port")];
+    forwarded = [`--browser-url=${cdpUrl}`, ...stripFlag(forwarded, "--port")];
   } else {
     cdpUrl = normalizeCdpUrl(process.env.CHROMIUM_CDP_URL || DEFAULT_CDP_URL);
-    forwarded = [`--browser-url=${cdpUrl}`, ...args];
+    forwarded = [`--browser-url=${cdpUrl}`, ...forwarded];
+  }
+
+  if (!fullMode) {
+    const maxChars = rawMaxChars ? Number(rawMaxChars) : 4000;
+    if (!Number.isInteger(maxChars) || maxChars < 100) {
+      throw new Error(`Invalid --max-chars "${rawMaxChars}". Expected an integer >= 100.`);
+    }
+    startStdioServer({ cdpUrl, maxChars });
+    return;
   }
 
   const { cmd, args: spawnArgs, shell } = resolveMcpCommand(forwarded);

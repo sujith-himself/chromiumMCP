@@ -1,14 +1,23 @@
 # chromiumMCP
 
-Connect MCP clients to any active Chromium-based browser session over the Chrome DevTools Protocol (CDP), keeping your existing tabs, cookies, and logged-in sessions intact.
+Zero-dependency, low-token native CDP MCP server and CLI for connecting AI agents to any active Chromium-based browser session (**Brave**, **Google Chrome**, **Chromium**, **Microsoft Edge**, **Vivaldi**).
 
-Works with **Brave**, **Google Chrome**, **Chromium**, **Microsoft Edge**, **Vivaldi**, and any other Chromium browser that exposes a CDP debugging port.
+Keeps your existing tabs, cookies, and logged-in sessions intact, runs in the background without stealing focus, and cuts tool-schema overhead by **~95%** compared to `chrome-devtools-mcp`.
 
-This package wraps [`chrome-devtools-mcp`](https://www.npmjs.com/package/chrome-devtools-mcp) and adds a CLI for launching a Chromium browser with remote debugging enabled, verifying CDP readiness, and checking runtime health.
+## Measured Schema Overhead
+
+Measured directly from `tools/list` JSON payloads (~4 chars/token):
+
+| Server | Tools | Schema Size | Est. Tokens / Turn |
+| --- | ---: | ---: | ---: |
+| `chromium-mcp` (native, default) | 7 | 1,616 bytes | ~404 |
+| `chrome-devtools-mcp` (`--full`) | 38 | 35,894 bytes | ~8,974 |
+
+Need Lighthouse, heap snapshots, CSS inspection, or performance traces? Pass `--full` to proxy `chrome-devtools-mcp` on demand.
 
 ## Requirements
 
-- Node.js 20+
+- Node.js 22+ (uses built-in `WebSocket` and `fetch`; zero required npm dependencies)
 - Any Chromium-based browser (Brave, Chrome, Chromium, Edge, Vivaldi)
 
 ## Install
@@ -16,28 +25,29 @@ This package wraps [`chrome-devtools-mcp`](https://www.npmjs.com/package/chrome-
 ```bash
 git clone https://github.com/sujith-himself/chromiumMCP.git
 cd chromiumMCP
+```
+
+Optional (only if you want `--full` mode without `npx` fetching `chrome-devtools-mcp`):
+
+```bash
 npm install
 ```
 
-## 1. Start your browser with remote debugging
+## 1. Launch your browser with remote debugging
 
-Close any running instances of the browser first, then launch it with `--remote-debugging-port=9222`:
+Close running instances of the browser first, then start it with CDP enabled:
 
 ```bash
 npm run launch
-```
-
-To target a specific browser or run an isolated headless instance (never touches your active window):
-
-```bash
+# target a specific browser:
 node ./bin/chromium-mcp.mjs launch --browser=chrome
+# isolated headless browser (zero focus stealing):
 node ./bin/chromium-mcp.mjs launch --headless --port=9223
-# supported: brave, chrome, chromium, edge, vivaldi
 ```
 
-`launch` checks if CDP is already running and waits up to 5 seconds to confirm the debugging port actually opened.
+`launch` detects whether CDP is already active and polls `/json/version` for up to 5 seconds to verify the debugging port actually opened.
 
-Verify environment health and list open tabs:
+Check environment health and open tabs:
 
 ```bash
 npm run doctor
@@ -46,7 +56,7 @@ npm run status
 
 ## 2. Register in your MCP client
 
-Add `chromium-browser` to your MCP configuration (for example `~/.gemini/config/mcp_config.json`, Claude Desktop, or Cursor):
+Add `chromium-browser` to your MCP config (e.g. `~/.gemini/config/mcp_config.json`, Claude Desktop, or Cursor):
 
 ```json
 {
@@ -60,51 +70,38 @@ Add `chromium-browser` to your MCP configuration (for example `~/.gemini/config/
 }
 ```
 
-Or without cloning, using `npx` directly:
+Use `"args": ["/absolute/path/to/chromiumMCP/bin/chromium-mcp.mjs", "--full"]` if you want the full `chrome-devtools-mcp` toolset instead.
 
-```json
-{
-  "mcpServers": {
-    "chromium-browser": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "chrome-devtools-mcp@latest",
-        "--browser-url=http://127.0.0.1:9222"
-      ],
-      "disabled": false
-    }
-  }
-}
-```
+## Native MCP Tools (7)
+
+| Tool | Purpose |
+| --- | --- |
+| `tabs` | Compact list (`id \| title \| short_url`, strips tracking params) |
+| `nav` | `open`, `go`, or `close` a tab |
+| `read` | Read tab in `interactive` (default `@ref` list), `text`, or `selector` mode |
+| `act` | Batch background actions (`click`, `fill`, `paste`, `key`, `scroll`, `wait`) in one call |
+| `eval` | Evaluate JS in tab context and return compact truncated JSON |
+| `logs` | Deduplicated console errors/warnings and failed HTTP/network requests |
+| `shot` | Save PNG screenshot to disk (never dumps raw base64 into context) |
+
+## Token-Saving Design
+
+- **Compact `interactive` refs:** lists only visible actionable elements (`@1 [btn] Sign in`, `@2 [in:email] Email`) instead of full accessibility trees.
+- **URL & output caps:** strips `utm_*` and common tracking params, compacts `data:` URIs, truncates output at `--max-chars` (default `4000`).
+- **Single-call batching:** `act` runs multiple clicks, fills, pastes, key presses, scrolls, and waits sequentially in one round-trip and returns only per-step status plus final URL/title.
+- **Background-first:** never calls `Page.bringToFront`; dispatches DOM events (`ClipboardEvent('paste')`, `KeyboardEvent`, React/Vue-safe input setters) inside the target tab's JS context.
 
 ## CLI Reference
 
 ```text
-chromium-mcp                      Start the MCP stdio server (default: http://127.0.0.1:9222)
+chromium-mcp [options]             Start native low-token MCP server (default)
+chromium-mcp --full [options]      Proxy full chrome-devtools-mcp (38 tools)
 chromium-mcp status [--json|--all] Check CDP health and list open tabs
-chromium-mcp doctor               Verify Node.js, MCP runtime, browsers, and CDP
-chromium-mcp launch [options]     Launch a Chromium browser with remote debugging
+chromium-mcp doctor                Verify Node.js, WebSocket, browsers, and CDP
+chromium-mcp launch [options]      Launch a Chromium browser with CDP enabled
 ```
 
-Key flags:
-
-- `--browser-url=<url>` — CDP endpoint (overrides `CHROMIUM_CDP_URL`, trailing slashes normalized)
-- `--port=<port>` — CDP port (`1–65535`, default `9222`)
-- `--browser=<name>` — Browser for `launch`: `brave`, `chrome`, `chromium`, `edge`, `vivaldi`
-- `--headless` — Launch isolated headless instance (`--headless=new` with a separate profile dir)
-- `--all` — Show all open tabs in `status` text output
-
-## Background Automation (No Focus Stealing)
-
-When attached to your active browser window, UI input tools (`click`, `type_text`, `press_key`, and `select_page` with `bringToFront: true`) can switch tabs or steal window focus.
-
-To run commands or read state in a background tab without interrupting your active window:
-
-- Do not pass `bringToFront: true` to `select_page`.
-- Use `evaluate_script` against the target `pageId` to read DOM state and dispatch events (for example, `ClipboardEvent('paste')` + `KeyboardEvent('keydown')` on `.xterm-helper-textarea` for web terminals) directly inside that tab's JS context.
-
-For full mouse/keyboard/click isolation, run `chromium-mcp launch --headless --port=9223` and connect a second MCP server entry to `http://127.0.0.1:9223`.
+Environment variable: `CHROMIUM_CDP_URL` overrides `http://127.0.0.1:9222`.
 
 ## Tests
 
