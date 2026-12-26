@@ -3,6 +3,13 @@
   "version": "2.0.0",
   "description": "Zero-dependency, low-token native CDP MCP server and CLI for any Chromium-based browser.",
   "type": "module",
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
   "bin": {
     "chromium-mcp": "./bin/chromium-mcp.mjs"
   },
@@ -24,6 +31,7 @@
   },
   "keywords": [
     "mcp",
+    "model-context-protocol",
     "chromium",
     "chrome",
     "brave",
