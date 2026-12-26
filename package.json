@@ -11,7 +11,7 @@
     "CHANGELOG.md"
   ],
   "bin": {
-    "chromium-mcp": "./bin/chromium-mcp.mjs"
+    "chromium-mcp": "bin/chromium-mcp.mjs"
   },
   "scripts": {
     "start": "node ./bin/chromium-mcp.mjs",
@@ -23,7 +23,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/sujith-himself/chromiumMCP.git"
+    "url": "git+https://github.com/sujith-himself/chromiumMCP.git"
   },
   "homepage": "https://github.com/sujith-himself/chromiumMCP#readme",
   "bugs": {
