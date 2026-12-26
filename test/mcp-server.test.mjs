@@ -24,10 +24,26 @@ test("truncate leaves short strings intact and caps long strings", () => {
   assert.equal(res, "abcd\n…[+6 chars]");
 });
 
-test("MCP tool schemas stay minimal and under budget", () => {
+test("MCP tool schemas include annotations, parameter descriptions, and stay under budget", () => {
   assert.equal(TOOLS.length, 7);
+  for (const tool of TOOLS) {
+    assert.ok(tool.title, `${tool.name} missing title`);
+    assert.ok(tool.description && tool.description.length > 40, `${tool.name} thin description`);
+    assert.ok(tool.annotations, `${tool.name} missing annotations`);
+    for (const key of ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"]) {
+      assert.equal(typeof tool.annotations[key], "boolean", `${tool.name} missing ${key}`);
+    }
+    for (const [prop, spec] of Object.entries(tool.inputSchema.properties || {})) {
+      assert.ok(spec.description, `${tool.name}.${prop} missing description`);
+      if (spec.type === "array" && spec.items?.properties) {
+        for (const [sub, subSpec] of Object.entries(spec.items.properties)) {
+          assert.ok(subSpec.description, `${tool.name}.${prop}[].${sub} missing description`);
+        }
+      }
+    }
+  }
   const bytes = JSON.stringify(TOOLS).length;
-  assert.ok(bytes < 1800, `tool schemas grew to ${bytes} chars`);
+  assert.ok(bytes < 7500, `tool schemas grew to ${bytes} chars`);
 });
 
 test("MCP handler supports initialize, ping, tools/list, and errors", async () => {
@@ -40,7 +56,7 @@ test("MCP handler supports initialize, ping, tools/list, and errors", async () =
       params: { protocolVersion: "2024-11-05" },
     });
     assert.equal(init.result.serverInfo.name, "chromium-mcp");
-    assert.equal(init.result.serverInfo.version, "2.0.0");
+    assert.equal(init.result.serverInfo.version, "2.0.1");
 
     const ping = await handler.handleRequest({ jsonrpc: "2.0", id: 2, method: "ping" });
     assert.deepEqual(ping.result, {});

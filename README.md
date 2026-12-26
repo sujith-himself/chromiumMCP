@@ -8,7 +8,7 @@
 
 Zero-dependency, low-token native CDP MCP server and CLI for connecting AI agents to any active Chromium-based browser session (**Brave**, **Google Chrome**, **Chromium**, **Microsoft Edge**, **Vivaldi**).
 
-Keeps your existing tabs, cookies, and logged-in sessions intact, runs in the background without stealing focus, and cuts tool-schema overhead by **~95%** compared to `chrome-devtools-mcp`.
+Keeps your existing tabs, cookies, and logged-in sessions intact, runs in the background without stealing focus, and cuts tool-schema overhead by **~82%** compared to `chrome-devtools-mcp` (with full parameter descriptions and MCP safety annotations on all 7 tools).
 
 ## Measured Schema Overhead
 
@@ -16,7 +16,7 @@ Measured directly from `tools/list` JSON payloads (~4 chars/token):
 
 | Server | Tools | Schema Size | Est. Tokens / Turn |
 | --- | ---: | ---: | ---: |
-| `chromium-mcp` (native, default) | 7 | 1,616 bytes | ~404 |
+| `chromium-mcp` (native, default) | 7 | 6,337 bytes | ~1,584 |
 | `chrome-devtools-mcp` (`--full`) | 38 | 35,894 bytes | ~8,974 |
 
 Need Lighthouse, heap snapshots, CSS inspection, or performance traces? Pass `--full` to proxy `chrome-devtools-mcp` on demand.

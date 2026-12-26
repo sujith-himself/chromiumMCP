@@ -23,99 +23,246 @@ const PROTOCOL_VERSION = "2024-11-05";
 export const TOOLS = [
   {
     name: "tabs",
-    description: "List open browser tabs",
-    inputSchema: { type: "object", properties: {} },
+    title: "List Browser Tabs",
+    description:
+      "List open page tabs (excludes extensions/workers). Read-only; call first for tab ID prefixes. Returns 'id8 | title | url' lines (tracking params stripped) or '(no tabs)', capped at --max-chars (default 4000).",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+    annotations: {
+      title: "List Browser Tabs",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
   },
   {
     name: "nav",
-    description: "Open, navigate, or close a tab",
+    title: "Navigate or Manage Tabs",
+    description:
+      "Open, navigate, or close a tab. 'open' creates a tab; 'go' navigates (no wait for load); 'close' destroys the tab immediately (no undo). Returns 'opened id8 url', 'nav id8 -> url', or 'closed id8'. Use 'tabs' for IDs; 'read'/'act' for page content.",
     inputSchema: {
       type: "object",
       properties: {
-        op: { type: "string", enum: ["go", "open", "close"] },
-        id: { type: "string" },
-        url: { type: "string" },
+        op: {
+          type: "string",
+          enum: ["go", "open", "close"],
+          description: "'open' (new tab), 'go' (navigate; needs url), or 'close' (destroy tab).",
+        },
+        id: {
+          type: "string",
+          description: "Tab ID/prefix from 'tabs' (default: first tab). Ignored by 'open'.",
+        },
+        url: {
+          type: "string",
+          description: "Target URL. Required for 'go'; optional for 'open' (about:blank); ignored by 'close'.",
+        },
       },
       required: ["op"],
+      additionalProperties: false,
+    },
+    annotations: {
+      title: "Navigate or Manage Tabs",
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: true,
     },
   },
   {
     name: "read",
-    description: "Read tab (interactive refs, text, or selector)",
+    title: "Read Tab Content",
+    description:
+      "Extract tab content in background (no focus). Modes: 'interactive' (default; stamps data-cmcp-ref on visible controls for 'act'), 'text' (visible body text), 'selector' (CSS matches). Returns 'title | url' + lines, truncated to max (default 4000, cap 20000). Prefer over 'eval' for reading.",
     inputSchema: {
       type: "object",
       properties: {
-        id: { type: "string" },
-        mode: { type: "string", enum: ["interactive", "text", "selector"] },
-        sel: { type: "string" },
-        max: { type: "number" },
+        id: {
+          type: "string",
+          description: "Tab ID/prefix from 'tabs' (default: first tab).",
+        },
+        mode: {
+          type: "string",
+          enum: ["interactive", "text", "selector"],
+          default: "interactive",
+          description: "'interactive' ('@ref' list), 'text' (body text), or 'selector' (needs sel).",
+        },
+        sel: {
+          type: "string",
+          description: "CSS selector. Required for mode='selector'; ignored otherwise.",
+        },
+        max: {
+          type: "number",
+          description: "Max output chars (default 4000, cap 20000).",
+        },
       },
+      additionalProperties: false,
+    },
+    annotations: {
+      title: "Read Tab Content",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
     },
   },
   {
     name: "act",
-    description: "Batch background actions (click/fill/paste/key/scroll/wait)",
+    title: "Batch Background Tab Actions",
+    description:
+      "Run DOM actions sequentially in background (no bringToFront). Mutates page state; stops at first error. Call 'read' (interactive) first for '@ref' IDs. Returns '1:ok 2:ok | title | url' (or 'N:err(msg)'). Use 'nav' to load URLs or 'eval' for custom JS.",
     inputSchema: {
       type: "object",
       properties: {
-        id: { type: "string" },
+        id: {
+          type: "string",
+          description: "Tab ID/prefix from 'tabs' (default: first tab).",
+        },
         steps: {
           type: "array",
+          description: "Actions executed in order until done or first error.",
           items: {
             type: "object",
             properties: {
               op: {
                 type: "string",
                 enum: ["click", "fill", "paste", "key", "scroll", "wait"],
+                description: "Action: click, fill, paste, key, scroll, or wait.",
               },
-              ref: { type: "string" },
-              sel: { type: "string" },
-              val: { type: "string" },
-              key: { type: "string" },
-              y: { type: "number" },
-              ms: { type: "number" },
+              ref: {
+                type: "string",
+                description: "'@ref' from 'read' (e.g. '@3' or '3'); checked before sel.",
+              },
+              sel: {
+                type: "string",
+                description: "CSS selector fallback when ref is omitted (first match).",
+              },
+              val: {
+                type: "string",
+                description: "Text for fill/paste, or 'top'/'bottom' for scroll.",
+              },
+              key: {
+                type: "string",
+                description: "Key name for 'key' (default 'Enter'; keydown+keyup).",
+              },
+              y: {
+                type: "number",
+                description: "Scroll delta px (default 500 unless val is top/bottom).",
+              },
+              ms: {
+                type: "number",
+                description: "Wait ms (default 250, clamped 0..10000).",
+              },
             },
             required: ["op"],
+            additionalProperties: false,
           },
         },
       },
       required: ["steps"],
+      additionalProperties: false,
+    },
+    annotations: {
+      title: "Batch Background Tab Actions",
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: true,
     },
   },
   {
     name: "eval",
-    description: "Eval JS in tab context",
+    title: "Evaluate JavaScript in Tab",
+    description:
+      "Evaluate arbitrary JS in tab Runtime context (awaits Promises). Side effects: can mutate DOM, storage, network, or navigate. Prefer 'read'/'act' when possible. Returns string/JSON (or 'undefined'), capped at max (default 4000, cap 20000); isError on throw.",
     inputSchema: {
       type: "object",
       properties: {
-        id: { type: "string" },
-        js: { type: "string" },
-        max: { type: "number" },
+        id: {
+          type: "string",
+          description: "Tab ID/prefix from 'tabs' (default: first tab).",
+        },
+        js: {
+          type: "string",
+          description: "JS expression or async IIFE to run in page context.",
+        },
+        max: {
+          type: "number",
+          description: "Max output chars (default 4000, cap 20000).",
+        },
       },
       required: ["js"],
+      additionalProperties: false,
+    },
+    annotations: {
+      title: "Evaluate JavaScript in Tab",
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: true,
     },
   },
   {
     name: "logs",
-    description: "Get console errors and failed requests",
+    title: "Get Console & Network Errors",
+    description:
+      "Enable CDP Runtime/Network listeners (first call starts capture) and return deduplicated console errors/warnings, exceptions, HTTP >=400, and failed requests (buffer: 30). clear=true permanently empties buffer. Returns 'kind [xN]: msg' or '(no errors)', capped at --max-chars (default 4000).",
     inputSchema: {
       type: "object",
       properties: {
-        id: { type: "string" },
-        clear: { type: "boolean" },
+        id: {
+          type: "string",
+          description: "Tab ID/prefix from 'tabs' (default: first tab).",
+        },
+        clear: {
+          type: "boolean",
+          default: false,
+          description: "Permanently clear captured logs after returning (default false).",
+        },
       },
+      additionalProperties: false,
+    },
+    annotations: {
+      title: "Get Console & Network Errors",
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
     },
   },
   {
     name: "shot",
-    description: "Save PNG screenshot to disk",
+    title: "Save PNG Screenshot",
+    description:
+      "Save a PNG screenshot of a tab to disk (no base64 in context). Overwrites existing file at 'path'. Returns 'saved <path>' or isError on CDP/IO failure. Prefer 'read' when text or refs suffice.",
     inputSchema: {
       type: "object",
       properties: {
-        id: { type: "string" },
-        path: { type: "string" },
-        full: { type: "boolean" },
+        id: {
+          type: "string",
+          description: "Tab ID/prefix from 'tabs' (default: first tab).",
+        },
+        path: {
+          type: "string",
+          description: "Output PNG path; overwrites existing file (default: temp file).",
+        },
+        full: {
+          type: "boolean",
+          default: false,
+          description: "Capture full scrollable page instead of viewport (default false).",
+        },
       },
+      additionalProperties: false,
+    },
+    annotations: {
+      title: "Save PNG Screenshot",
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: false,
     },
   },
 ];
@@ -252,7 +399,7 @@ export function createMcpHandler({ cdpUrl, maxChars = 4000 }) {
         result: {
           protocolVersion: params?.protocolVersion || PROTOCOL_VERSION,
           capabilities: { tools: {} },
-          serverInfo: { name: "chromium-mcp", version: "2.0.0" },
+          serverInfo: { name: "chromium-mcp", version: "2.0.1" },
         },
       };
     }
