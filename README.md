@@ -3,6 +3,7 @@
 [![CI](https://github.com/sujith-himself/chromiumMCP/actions/workflows/ci.yml/badge.svg)](https://github.com/sujith-himself/chromiumMCP/actions/workflows/ci.yml)
 [![Node](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](package.json)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Glama MCP server](https://glama.ai/mcp/servers/sujith-himself/chromiumMCP/badges/score.svg)](https://glama.ai/mcp/servers/sujith-himself/chromiumMCP)
 
 Zero-dependency, low-token native CDP MCP server and CLI for connecting AI agents to any active Chromium-based browser session (**Brave**, **Google Chrome**, **Chromium**, **Microsoft Edge**, **Vivaldi**).
 
@@ -112,6 +113,10 @@ Environment variable: `CHROMIUM_CDP_URL` overrides `http://127.0.0.1:9222`.
 ```bash
 npm test
 ```
+
+## Glama
+
+View the [chromiumMCP listing on Glama](https://glama.ai/mcp/servers/sujith-himself/chromiumMCP) to browse the server's tools and check its quality score, or test it online with [MCP Inspector](https://glama.ai/mcp/inspector).
 
 ## License
 
