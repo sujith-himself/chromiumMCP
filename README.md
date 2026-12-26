@@ -1,6 +1,7 @@
 # chromiumMCP
 
 [![CI](https://github.com/sujith-himself/chromiumMCP/actions/workflows/ci.yml/badge.svg)](https://github.com/sujith-himself/chromiumMCP/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/chromium-mcp)](https://www.npmjs.com/package/chromium-mcp)
 [![Node](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](package.json)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Glama MCP server](https://glama.ai/mcp/servers/sujith-himself/chromiumMCP/badges/score.svg)](https://glama.ai/mcp/servers/sujith-himself/chromiumMCP)
@@ -26,6 +27,20 @@ Need Lighthouse, heap snapshots, CSS inspection, or performance traces? Pass `--
 - Any Chromium-based browser (Brave, Chrome, Chromium, Edge, Vivaldi)
 
 ## Install
+
+Run directly with `npx` (no clone needed):
+
+```bash
+npx -y chromium-mcp doctor
+```
+
+Or install globally:
+
+```bash
+npm install -g chromium-mcp
+```
+
+From source:
 
 ```bash
 git clone https://github.com/sujith-himself/chromiumMCP.git
@@ -67,6 +82,22 @@ Add `chromium-browser` to your MCP config (e.g. `~/.gemini/config/mcp_config.jso
 {
   "mcpServers": {
     "chromium-browser": {
+      "command": "npx",
+      "args": ["-y", "chromium-mcp"],
+      "disabled": false
+    }
+  }
+}
+```
+
+Use `"args": ["-y", "chromium-mcp", "--full"]` if you want the full `chrome-devtools-mcp` toolset instead.
+
+From a local clone, you can point directly to the binary instead:
+
+```json
+{
+  "mcpServers": {
+    "chromium-browser": {
       "command": "node",
       "args": ["/absolute/path/to/chromiumMCP/bin/chromium-mcp.mjs"],
       "disabled": false
@@ -74,8 +105,6 @@ Add `chromium-browser` to your MCP config (e.g. `~/.gemini/config/mcp_config.jso
   }
 }
 ```
-
-Use `"args": ["/absolute/path/to/chromiumMCP/bin/chromium-mcp.mjs", "--full"]` if you want the full `chrome-devtools-mcp` toolset instead.
 
 ## Native MCP Tools (7)
 
